@@ -1,0 +1,2 @@
+npx expo install expo-sqlite expo-crypto
+npx expo install expo-image-picker expo-location @react-native-community/netinfo

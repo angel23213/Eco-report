@@ -1,2 +1,4 @@
 npm install express cors dotenv mongoose multer
 npm install -D typescript ts-node-dev @types/express @types/cors @types/node @types/multer
+npm install -D tsx
+npm uninstall ts-node-dev ts-node
