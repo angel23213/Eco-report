@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    // Módulos 
+    "target": "ES2022",
+    "module": "commonjs",
+    "rootDir": "./src",
+    "outDir": "./dist",
+
+    //Salida 
+    "sourceMap": true,
+    "declaration": true,
+    "declarationMap": true,
+
+    // Comprobación
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noUncheckedIndexedAccess": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/*"]
+}
