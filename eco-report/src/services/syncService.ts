@@ -1,57 +1,72 @@
 import NetInfo from '@react-native-community/netinfo';
 import { obtenerReportesPendientes, marcarComoSincronizado } from './database';
 
-const API_BASE_URL = 'http://192.168.1.15:3000/api';
+// Debe configurarse en Eco-report/.env (no en el .env del backend).
+// Ejemplo: EXPO_PUBLIC_API_URL=http://192.168.1.15:3000/api
+const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
 
-export const sincronizarReportesPendientes = async (): Promise<{ exito: boolean; cantidad: number; error?: string }> => {
-  const netState = await NetInfo.fetch();
-  
-  if (!netState.isConnected) {
-    return { exito: false, cantidad: 0, error: 'Sin conexión a internet' };
+export async function sincronizarReportesPendientes(): Promise<{
+  exito: boolean;
+  cantidad: number;
+  error?: string;
+}> {
+  if (!API_BASE_URL) {
+    return { exito: false, cantidad: 0, error: 'Falta configurar EXPO_PUBLIC_API_URL.' };
+  }
+
+  const net = await NetInfo.fetch();
+  if (!net.isConnected || net.isInternetReachable === false) {
+    return { exito: false, cantidad: 0, error: 'No hay conexión a Internet.' };
   }
 
   const pendientes = await obtenerReportesPendientes();
-  if (pendientes.length === 0) {
-    return { exito: true, cantidad: 0 };
-  }
+  if (!pendientes.length) return { exito: true, cantidad: 0 };
 
-  let sincronizadosContador = 0;
+  let cantidad = 0;
+  let primerError = '';
 
   for (const reporte of pendientes) {
     try {
-      const formData = new FormData();
-      formData.append('tipo_dano', reporte.tipo_dano_id);
-      formData.append('descripcion', reporte.descripcion);
-      formData.append('fecha_creacion', reporte.fecha_hora);
-      
-      // Coordenadas GeoJSON [longitud, latitud]
-      formData.append('longitud', reporte.longitud.toString());
-      formData.append('latitud', reporte.latitud.toString());
+      const datos = new FormData();
+      datos.append('tipo_dano', reporte.tipo_dano_id);
+      datos.append('descripcion', reporte.descripcion);
+      datos.append('fecha_creacion', reporte.fecha_hora);
+      datos.append('latitud', String(reporte.latitud));
+      datos.append('longitud', String(reporte.longitud));
+      datos.append('id_local', reporte.id);
 
-      // Adjuntar archivo de imagen desde el URI local
-      const fileType = reporte.foto_uri.split('.').pop() || 'jpg';
-      formData.append('imagen', {
+      const extension = reporte.foto_uri.match(/\.(jpg|jpeg|png|heic|webp)(?:\?|$)/i)?.[1]?.toLowerCase() ?? 'jpg';
+      const tipo = extension === 'png' ? 'image/png'
+        : extension === 'heic' ? 'image/heic'
+        : extension === 'webp' ? 'image/webp'
+        : 'image/jpeg';
+      datos.append('imagen', {
         uri: reporte.foto_uri,
-        name: `reporte_${reporte.id}.${fileType}`,
-        type: `image/${fileType}`,
+        name: `reporte_${reporte.id}.${extension}`,
+        type: tipo,
       } as any);
 
-      const response = await fetch(`${API_BASE_URL}/reports`, {
+      // No fijar Content-Type: fetch define el boundary de multipart/form-data.
+      const respuesta = await fetch(`${API_BASE_URL}/reports`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-        body: formData,
+        body: datos,
       });
-
-      if (response.ok) {
-        await marcarComoSincronizado(reporte.id);
-        sincronizadosContador++;
+      if (!respuesta.ok) {
+        const detalle = (await respuesta.text()).slice(0, 180);
+        if (!primerError) primerError = `HTTP ${respuesta.status}: ${detalle}`;
+        continue;
       }
-    } catch (error) {
-      console.error(`Error al sincronizar reporte ${reporte.id}:`, error);
+
+      await marcarComoSincronizado(reporte.id);
+      cantidad++;
+    } catch (e) {
+      if (!primerError) primerError = e instanceof Error ? e.message : 'No se pudo enviar el reporte.';
     }
   }
 
-  return { exito: true, cantidad: sincronizadosContador };
-};
+  return {
+    exito: cantidad === pendientes.length,
+    cantidad,
+    ...(primerError ? { error: primerError } : {}),
+  };
+}
