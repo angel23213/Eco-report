@@ -1,98 +1,151 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { Boton, Estado, Tarjeta } from '../components/eco-ui';
+import SidebarDrawer from '../components/SidebarDrawer';
+import { C } from '../constants/eco-theme';
+import { initDatabase, obtenerTodosLosReportesLocales } from '../services/database';
+import { ReporteLocal } from '../types/db';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+export default function Inicio() {
+  const [reportes, setReportes] = useState<ReporteLocal[]>([]);
+  const [error, setError] = useState('');
+  const [menuAbierto, setMenuAbierto] = useState(false);
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
+  useFocusEffect(useCallback(() => {
+    let activo = true;
+    (async () => {
+      try {
+        await initDatabase();
+        const datos = await obtenerTodosLosReportesLocales();
+        if (activo) { setReportes(datos); setError(''); }
+      } catch {
+        if (activo) setError('No se pudo cargar el almacenamiento local.');
+      }
+    })();
+    return () => { activo = false; };
+  }, []));
+
+  const pendientes = reportes.filter(r => r.estado_sincronizacion === 'pendiente').length;
+
   return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
+    <SafeAreaView style={styles.area} edges={['top']}>
+      <StatusBar style="light" />
+      <ScrollView style={styles.fondo} contentContainerStyle={styles.cuerpo}>
+        <View style={styles.encabezado}>
+          <View style={styles.barraSuperior}>
+            <Pressable
+              onPress={() => setMenuAbierto(true)}
+              style={({ pressed }) => [styles.botonMenu, pressed && styles.presionado]}
+              accessibilityLabel="Abrir menú lateral"
+            >
+              <Text style={styles.iconoMenu}>☰</Text>
+              <Text style={styles.textoMenu}>Menú</Text>
+            </Pressable>
+          </View>
 
-export default function HomeScreen() {
-  return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
+          <Text style={styles.marca}>ECO REPORTE</Text>
+          <Text style={styles.submarca}>COMUNITARIO</Text>
+          <View style={styles.acento} />
+          <Text style={styles.titulo}>Cuidemos nuestros espacios públicos.</Text>
+          <Text style={styles.subtitulo}>Registra daños en tu comunidad y consulta tus reportes.</Text>
+        </View>
 
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
+        <View style={styles.contenido}>
+          <Tarjeta>
+            <Text style={styles.seccion}>Participación ciudadana</Text>
+            <Text style={styles.descripcion}>Elige una opción para continuar.</Text>
+            <Boton texto="Nuevo reporte" onPress={() => router.push('/nuevo-reporte')} />
+            <Boton texto="Mis reportes" secundario onPress={() => router.push('/mis-reportes')} />
+          </Tarjeta>
 
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
+          <View style={styles.resumen}>
+            <Tarjeta style={styles.resumenItem}>
+              <Text style={styles.cifra}>{reportes.length}</Text>
+              <Text style={styles.resumenTexto}>Guardados</Text>
+            </Tarjeta>
+            <Tarjeta style={styles.resumenItem}>
+              <Text style={styles.cifra}>{pendientes}</Text>
+              <Text style={styles.resumenTexto}>Pendientes</Text>
+            </Tarjeta>
+          </View>
 
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+          {reportes.length > 0 && (
+            <Tarjeta>
+              <Text style={styles.seccion}>Último reporte</Text>
+              <Text style={styles.ultimoTitulo}>{reportes[0].tipo_dano_nombre}</Text>
+              <View style={{ marginTop: 12 }}>
+                <Estado sincronizado={reportes[0].estado_sincronizacion === 'sincronizado'} />
+              </View>
+            </Tarjeta>
+          )}
+          {!!error && <Text style={styles.error}>{error}</Text>}
+          <Text style={styles.pie}>Eco Reporte Comunitario</Text>
+        </View>
+      </ScrollView>
+
+      <SidebarDrawer visible={menuAbierto} onClose={() => setMenuAbierto(false)} />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
+  area: { flex: 1, backgroundColor: C.vino },
+  fondo: { flex: 1, backgroundColor: C.fondo },
+  cuerpo: { flexGrow: 1 },
+  encabezado: {
+    backgroundColor: C.vino,
+    paddingHorizontal: 26,
+    paddingTop: 16,
+    paddingBottom: 78,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+  },
+  barraSuperior: {
     flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
     alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
+    justifyContent: 'flex-start',
+    marginBottom: 16,
   },
-  heroSection: {
+  botonMenu: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    gap: 8,
+    backgroundColor: C.vinoOscuro,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#7A3E52',
   },
-  title: {
-    textAlign: 'center',
+  iconoMenu: {
+    color: C.blanco,
+    fontSize: 16,
+    fontWeight: '700',
   },
-  code: {
-    textTransform: 'uppercase',
+  textoMenu: {
+    color: C.blanco,
+    fontSize: 13,
+    fontWeight: '700',
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  presionado: {
+    opacity: 0.8,
   },
+  marca: { color: C.blanco, letterSpacing: 2, fontWeight: '800', fontSize: 17 },
+  submarca: { color: '#E9D9DE', letterSpacing: 3, fontSize: 10, marginTop: 5 },
+  acento: { width: 60, height: 3, backgroundColor: C.dorado, marginVertical: 28 },
+  titulo: { color: C.blanco, fontSize: 28, fontWeight: '700', lineHeight: 36 },
+  subtitulo: { color: '#F1DBE1', fontSize: 14, lineHeight: 21, marginTop: 12 },
+  contenido: { marginTop: -42, paddingHorizontal: 18, paddingBottom: 26 },
+  seccion: { color: C.texto, fontSize: 19, fontWeight: '700', marginBottom: 7 },
+  descripcion: { color: C.gris, fontSize: 13, marginBottom: 16 },
+  resumen: { flexDirection: 'row', gap: 12 },
+  resumenItem: { flex: 1 },
+  cifra: { color: C.vino, fontSize: 29, fontWeight: '800' },
+  resumenTexto: { color: C.gris, fontSize: 12, marginTop: 4 },
+  ultimoTitulo: { color: C.texto, fontSize: 15, marginTop: 6 },
+  error: { color: C.rojo, textAlign: 'center' },
+  pie: { color: C.gris, fontSize: 11, textAlign: 'center', marginTop: 10 },
 });

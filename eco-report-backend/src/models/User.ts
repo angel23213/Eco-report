@@ -1,10 +1,12 @@
 import { Schema, model, Document } from 'mongoose';
 
+export type RolUsuario = 'Administrador' | 'Gestor' | 'Ciudadano';
+
 export interface IUser extends Document {
   nombre: string;
   correo: string;
   password: string;
-  rol: 'Administrador' | 'Gestor';
+  rol: RolUsuario;
 }
 
 const UserSchema = new Schema<IUser>(
@@ -14,9 +16,9 @@ const UserSchema = new Schema<IUser>(
     password: { type: String, required: true },
     rol: {
       type: String,
-      enum: ['Administrador', 'Gestor'],
-      default: 'Gestor'
-    }
+      enum: ['Administrador', 'Gestor', 'Ciudadano'],
+      default: 'Ciudadano',
+    },
   },
   { timestamps: true }
 );

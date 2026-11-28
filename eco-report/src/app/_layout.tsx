@@ -1,28 +1,29 @@
-import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
-import { View, ActivityIndicator, Text } from 'react-native';
-import { initDatabase } from '../services/database';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { C } from '../constants/eco-theme';
+import { AuthProvider } from '../context/AuthContext';
 
 export default function RootLayout() {
-  const [isDbReady, setIsDbReady] = useState(false);
-  
-  useEffect(() => {
-    initDatabase()
-      .then(() => {
-        console.log('✅ Base de datos SQLite cargada correctamente');
-        setIsDbReady(true);
-      })
-      .catch((error) => console.error('🔴 Error al inicializar SQLite:', error));
-  }, []);
-
-  if (!isDbReady) {
-    return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" color="#007AFF" />
-        <Text style={{ marginTop: 10 }}>Inicializando almacenamiento local...</Text>
-      </View>
-    );
-  }
-
-  return <Stack />;
+  return (
+    <SafeAreaProvider>
+      <AuthProvider>
+        <Stack
+          screenOptions={{
+            headerStyle: { backgroundColor: C.vino },
+            headerTintColor: C.blanco,
+            headerTitleStyle: { fontWeight: '700' },
+          }}
+        >
+          <Stack.Screen name="login-staff" options={{ title: 'Iniciar sesión' }} />
+          <Stack.Screen name="registro" options={{ title: 'Crear cuenta' }} />
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="nuevo-reporte" options={{ title: 'Nuevo reporte' }} />
+          <Stack.Screen name="mis-reportes" options={{ title: 'Mis reportes' }} />
+          <Stack.Screen name="reporte/[id]" options={{ title: 'Detalle del reporte' }} />
+          <Stack.Screen name="validar-reportes" options={{ title: 'Validar reportes' }} />
+          <Stack.Screen name="admin" options={{ title: 'Administración' }} />
+        </Stack>
+      </AuthProvider>
+    </SafeAreaProvider>
+  );
 }
