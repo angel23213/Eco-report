@@ -16,7 +16,10 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { Boton, Etiqueta, Tarjeta } from '../components/eco-ui';
 import { C } from '../constants/eco-theme';
-import { guardarReporteLocal, obtenerCatalogoLocal } from '../services/database';
+import { guardarReporteLocal, obtenerReportePorId } from '../services/database';
+import { obtenerCatalogoConRespaldo } from '../services/catalogoService';
+import { sincronizarReportesPendientes } from '../services/syncService';
+import { useAuth } from '../context/AuthContext';
 import { conservarFoto } from '../services/fotoService';
 import { CategoriaLocal } from '../types/db';
 
@@ -42,6 +45,7 @@ async function posicionActual(): Promise<Coordenadas> {
 }
 
 export default function NuevoReporte() {
+  const { usuario, estaAutenticado, cargando } = useAuth();
   const [categorias, setCategorias] = useState<CategoriaLocal[]>([]);
   const [categoriaId, setCategoriaId] = useState('');
   const [descripcion, setDescripcion] = useState('');
@@ -51,12 +55,12 @@ export default function NuevoReporte() {
   const [guardando, setGuardando] = useState(false);
 
   useEffect(() => {
-    obtenerCatalogoLocal()
+    obtenerCatalogoConRespaldo()
       .then(setCategorias)
       .catch(() => Alert.alert('Error', 'No se pudo cargar el catálogo de daños.'));
-    // Obtiene una vista previa de la ubicación al abrir el formulario.
-    void actualizarUbicacion();
-  }, []);
+    // Solicitar GPS únicamente durante una sesión iniciada.
+    if (estaAutenticado) void actualizarUbicacion();
+  }, [estaAutenticado]);
 
   const actualizarUbicacion = async () => {
     setCargandoUbicacion(true);
@@ -112,6 +116,11 @@ export default function NuevoReporte() {
 
   const guardar = async () => {
     if (guardando) return;
+    if (!estaAutenticado || !usuario?.id) {
+      return Alert.alert('Inicia sesión', 'Debes iniciar sesión para crear reportes.', [
+        { text: 'Ir al inicio de sesión', onPress: () => router.replace('/login-staff') },
+      ]);
+    }
     const cat = categorias.find((c) => c.id === categoriaId);
     if (!cat) return Alert.alert('Falta información', 'Selecciona el tipo de daño.');
     if (!fotoUri) return Alert.alert('Falta información', 'Agrega una fotografía del daño.');
@@ -122,7 +131,8 @@ export default function NuevoReporte() {
       const actual = await posicionActual();
       setCoords(actual);
       const fotoGuardada = await conservarFoto(fotoUri);
-      await guardarReporteLocal({
+      const local = await guardarReporteLocal({
+        usuario_id: usuario.id,
         tipo_dano_id: cat.id,
         tipo_dano_nombre: cat.nombre,
         descripcion: descripcion.trim(),
@@ -130,7 +140,19 @@ export default function NuevoReporte() {
         latitud: actual.latitud,
         longitud: actual.longitud,
       });
-      Alert.alert('Reporte guardado', 'El reporte está disponible en Mis reportes.', [
+      // Online: envío inmediato. Offline o servidor caído: queda en SQLite.
+      let resultado = await sincronizarReportesPendientes(usuario.id);
+      let sigueLocal = await obtenerReportePorId(local.id, usuario.id);
+      // Si el autosync había terminado justo antes de crear este reporte,
+      // lanzar una segunda pasada para que el nuevo también salga inmediatamente.
+      if (sigueLocal && resultado.exito) {
+        resultado = await sincronizarReportesPendientes(usuario.id);
+        sigueLocal = await obtenerReportePorId(local.id, usuario.id);
+      }
+      const mensaje = sigueLocal
+        ? `El reporte quedó pendiente y se enviará automáticamente cuando vuelva la conexión. ${resultado.error ?? ''}`
+        : 'Reporte enviado al servidor correctamente.';
+      Alert.alert(sigueLocal ? 'Guardado sin sincronizar' : 'Reporte enviado', mensaje.trim(), [
         { text: 'Ver reportes', onPress: () => router.replace('/mis-reportes') },
       ]);
     } catch (e) {
@@ -142,6 +164,15 @@ export default function NuevoReporte() {
       setGuardando(false);
     }
   };
+
+  if (!cargando && !estaAutenticado) {
+    return (
+      <View style={[styles.pagina, { padding: 24, justifyContent: 'center' }]}>
+        <Text style={styles.titulo}>Inicia sesión para reportar</Text>
+        <Boton texto="Iniciar sesión" onPress={() => router.replace('/login-staff')} />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.pagina}>
@@ -217,7 +248,7 @@ export default function NuevoReporte() {
         </Tarjeta>
 
         <Boton texto={guardando ? 'Guardando...' : 'Guardar reporte'} onPress={guardar} disabled={guardando || cargandoUbicacion} />
-        <Text style={styles.pie}>El reporte se guarda en este dispositivo y queda pendiente de envío.</Text>
+        <Text style={styles.pie}>Con conexión se envía automáticamente. Sin conexión se guarda temporalmente en este dispositivo.</Text>
       </ScrollView>
     </View>
   );

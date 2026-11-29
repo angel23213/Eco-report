@@ -2,11 +2,13 @@ import { Stack } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { C } from '../constants/eco-theme';
 import { AuthProvider } from '../context/AuthContext';
+import AutoSync from '../components/AutoSync';
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
+        <AutoSync />
         <Stack
           screenOptions={{
             headerStyle: { backgroundColor: C.vino },

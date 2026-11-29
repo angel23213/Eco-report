@@ -13,7 +13,8 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+// La carpeta se resuelve desde la misma raíz donde multer guarda las fotos.
+app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
 app.use('/api/categories', categoryRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/auth', authRoutes);

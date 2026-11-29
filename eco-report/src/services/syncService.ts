@@ -1,124 +1,92 @@
 import NetInfo from '@react-native-community/netinfo';
-import * as FileSystem from 'expo-file-system/legacy';
-import { obtenerReportesPendientes, marcarComoSincronizado } from './database';
+import { File } from 'expo-file-system';
+import { fetch } from 'expo/fetch';
+import { API_BASE_URL } from '../config/api';
+import { getStoredToken, getStoredUser } from './authService';
+import { obtenerReportesPendientes, eliminarReporteLocalSincronizado } from './database';
+import { actualizarCatalogoDesdeServidor, resolverCategoriaRemota } from './catalogoService';
 
-// Ejemplo: EXPO_PUBLIC_API_URL=http://192.168.1.15:3000
-const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? '')
-  .trim()
-  .replace(/\/+$/, '')
-  .replace(/\/api$/i, '');
+type Resultado = { exito: boolean; cantidad: number; error?: string };
+const enCurso = new Map<string, Promise<Resultado>>();
 
-function obtenerInfoImagen(fotoUri: string | null | undefined, idReporte: string): {
-  uri: string;
-  nombreArchivo: string;
-  mimeType: string;
-} | null {
-  if (!fotoUri || typeof fotoUri !== 'string') return null;
-
-  const uri = fotoUri.trim();
-  if (!uri) return null;
-
-  const esLocal = uri.startsWith('file://') || uri.startsWith('content://');
-  if (!esLocal) return null;
-
-  const extMatch = uri.match(/\.(jpg|jpeg|png|heic|webp)(?:\?|$)/i);
-  const extRaw = (extMatch?.[1] ?? 'jpg').toLowerCase();
-  const ext = extRaw === 'jpeg' ? 'jpg' : extRaw;
-
-  const mimeType =
-    ext === 'png'
-      ? 'image/png'
-      : ext === 'heic'
-      ? 'image/heic'
-      : ext === 'webp'
-      ? 'image/webp'
-      : 'image/jpeg';
-
-  return {
-    uri,
-    nombreArchivo: `reporte_${idReporte}.${ext}`,
-    mimeType,
-  };
-}
-
-export async function sincronizarReportesPendientes(): Promise<{
-  exito: boolean;
-  cantidad: number;
-  error?: string;
-}> {
-  if (!API_BASE_URL) {
-    return { exito: false, cantidad: 0, error: 'Falta configurar EXPO_PUBLIC_API_URL.' };
-  }
-
-  const net = await NetInfo.fetch();
-  if (!net.isConnected || net.isInternetReachable === false) {
-    return { exito: false, cantidad: 0, error: 'No hay conexión a Internet.' };
-  }
-
-  const pendientes = await obtenerReportesPendientes();
+async function ejecutarSincronizacion(usuarioId: string): Promise<Resultado> {
+  if (!usuarioId) return { exito: false, cantidad: 0, error: 'Inicia sesión.' };
+  const pendientes = await obtenerReportesPendientes(usuarioId);
   if (!pendientes.length) return { exito: true, cantidad: 0 };
 
+  const red = await NetInfo.fetch();
+  if (!red.isConnected || red.isInternetReachable === false) {
+    return { exito: false, cantidad: 0, error: 'Sin conexión; los reportes quedan pendientes en el teléfono.' };
+  }
+  const [token, usuario] = await Promise.all([getStoredToken(), getStoredUser()]);
+  if (!token || usuario?.id !== usuarioId) {
+    return { exito: false, cantidad: 0, error: 'La sesión cambió. Inicia sesión nuevamente.' };
+  }
+
+  let catalogo;
+  try {
+    catalogo = await actualizarCatalogoDesdeServidor();
+  } catch (e) {
+    return {
+      exito: false, cantidad: 0,
+      error: e instanceof Error ? e.message : 'No se pudo consultar el catálogo oficial.',
+    };
+  }
+
+  const base = API_BASE_URL.replace(/\/+$/, '').replace(/\/api$/i, '');
   let cantidad = 0;
   let primerError = '';
-  const urlDestino = `${API_BASE_URL}/api/reports`;
-
-  const tipoMultipart =
-    FileSystem.FileSystemUploadType?.MULTIPART ??
-    (('multipart' as unknown) as FileSystem.FileSystemUploadType);
-
   for (const reporte of pendientes) {
+    const cat = resolverCategoriaRemota(reporte, catalogo);
+    if (!cat) {
+      primerError ||= `No se encontró la categoría oficial: ${reporte.tipo_dano_nombre}`;
+      continue;
+    }
+    const controlador = new AbortController();
+    const timeout = setTimeout(() => controlador.abort(), 35000);
     try {
-      const parametros: Record<string, string> = {
-        tipo_dano: String(reporte.tipo_dano_id ?? ''),
-        descripcion: String(reporte.descripcion ?? ''),
-        fecha_creacion: String(reporte.fecha_hora ?? ''),
-        latitud: String(reporte.latitud ?? ''),
-        longitud: String(reporte.longitud ?? ''),
-        id_local: String(reporte.id ?? ''),
-      };
+      const foto = new File(reporte.foto_uri);
+      if (!foto.exists) throw new Error('No se encontró la fotografía de un reporte pendiente.');
 
-      const imagen = obtenerInfoImagen(reporte.foto_uri, reporte.id);
+      const body = new FormData();
+      body.append('id_local', reporte.id);
+      body.append('tipo_dano', cat.id);
+      body.append('descripcion', reporte.descripcion ?? '');
+      body.append('fecha_creacion', reporte.fecha_hora);
+      body.append('latitud', String(reporte.latitud));
+      body.append('longitud', String(reporte.longitud));
+      body.append('imagen', foto);
 
-      if (imagen) {
-        const respuesta = await FileSystem.uploadAsync(urlDestino, imagen.uri, {
-          httpMethod: 'POST',
-          uploadType: tipoMultipart,
-          fieldName: 'imagen',
-          mimeType: imagen.mimeType,
-          parameters: parametros,
-        });
-
-        if (respuesta.status < 200 || respuesta.status >= 300) {
-          const detalle = (respuesta.body ?? '').slice(0, 180);
-          if (!primerError) primerError = `HTTP ${respuesta.status}: ${detalle}`;
-          continue;
-        }
-      } else {
-        const respuesta = await fetch(urlDestino, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(parametros),
-        });
-
-        if (!respuesta.ok) {
-          const detalle = (await respuesta.text()).slice(0, 180);
-          if (!primerError) primerError = `HTTP ${respuesta.status}: ${detalle}`;
-          continue;
-        }
+      // expo/fetch soporta File de expo-file-system como parte multipart.
+      const respuesta = await fetch(`${base}/api/reports`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body,
+        signal: controlador.signal,
+      });
+      const data: any = await respuesta.json().catch(() => ({}));
+      if (!respuesta.ok || data?.success !== true || !data?.data?._id) {
+        throw new Error(data?.message || `HTTP ${respuesta.status} al guardar reporte`);
       }
 
-      await marcarComoSincronizado(reporte.id);
+      // Se borra SQLite y su foto SOLO tras recibir confirmación remota.
+      await eliminarReporteLocalSincronizado(reporte.id, usuarioId);
       cantidad++;
     } catch (e) {
-      if (!primerError) {
-        primerError = e instanceof Error ? e.message : 'No se pudo enviar el reporte.';
-      }
+      primerError ||= e instanceof Error ? e.message : 'Error desconocido al sincronizar.';
+      console.warn('[Sincronización]', reporte.id, e);
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
-  return {
-    exito: cantidad === pendientes.length,
-    cantidad,
-    ...(primerError ? { error: primerError } : {}),
-  };
+  return { exito: cantidad === pendientes.length, cantidad, ...(primerError ? { error: primerError } : {}) };
+}
+
+export function sincronizarReportesPendientes(usuarioId: string): Promise<Resultado> {
+  if (!enCurso.has(usuarioId)) {
+    const tarea = ejecutarSincronizacion(usuarioId).finally(() => { enCurso.delete(usuarioId); });
+    enCurso.set(usuarioId, tarea);
+  }
+  return enCurso.get(usuarioId)!;
 }

@@ -1,19 +1,25 @@
 import { Router } from 'express';
-import { createReport, syncReports, getReports, validateReport } from '../controllers/reportController';
+import {
+  createReport,
+  getMyReports,
+  getReports,
+  getReportById,
+  validateReport,
+} from '../controllers/reportController';
 import { upload } from '../middlewares/upload';
 import { protegerRuta, permitirRoles } from '../middlewares/authMiddleware';
 
 const router = Router();
 
-router.get('/', getReports);
+router.use(protegerRuta);
+router.get('/mis', getMyReports);
+router.get('/', permitirRoles('Administrador', 'Gestor'), getReports);
 router.post('/', upload.single('imagen'), createReport);
-router.post('/sync', syncReports);
-
-router.patch(
-  '/:id/validate',
-  protegerRuta,
-  permitirRoles('Administrador', 'Gestor'),
-  validateReport
-);
+// La ruta anterior aceptaba cargas masivas sin verificar autoría ni fotografías.
+router.post('/sync', (_req, res) => {
+  res.status(410).json({ success: false, message: 'Utiliza POST /api/reports con fotografía y sesión' });
+});
+router.patch('/:id/validate', permitirRoles('Administrador', 'Gestor'), validateReport);
+router.get('/:id', getReportById);
 
 export default router;

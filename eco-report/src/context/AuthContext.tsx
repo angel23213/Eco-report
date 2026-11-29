@@ -33,25 +33,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCargando(true);
     try {
       const [storedToken, storedUser] = await Promise.all([
-        getStoredToken(),
-        getStoredUser(),
+        getStoredToken(), getStoredUser(),
       ]);
-
-      if (!storedToken) {
+      if (!storedToken || !storedUser) {
         setToken(null);
         setUsuario(null);
         return;
       }
-
+      // Conservar sesión verificada previamente para trabajar SIN red.
       setToken(storedToken);
-      if (storedUser) {
-        setUsuario(storedUser);
+      setUsuario(storedUser);
+      try {
+        const actual = await fetchCurrentUser();
+        setUsuario(actual);
+      } catch {
+        // Un 401 borra el token dentro de fetchCurrentUser. Una falla de
+        // conexión no lo borra y permite capturar reportes offline.
+        const tokenVigente = await getStoredToken();
+        if (!tokenVigente) {
+          setToken(null);
+          setUsuario(null);
+        }
       }
-
-      const usuarioVerificado = await fetchCurrentUser();
-      setUsuario(usuarioVerificado);
     } catch {
-      await logoutStaff();
       setToken(null);
       setUsuario(null);
     } finally {
@@ -79,6 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refrescarUsuario = useCallback(async () => {
     try {
       const actual = await fetchCurrentUser();
+      setToken(await getStoredToken());
       setUsuario(actual);
       return actual;
     } catch {

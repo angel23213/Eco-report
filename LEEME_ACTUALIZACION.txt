@@ -1,0 +1,53 @@
+ECO REPORTE COMUNITARIO — ACTUALIZACIÓN DE SINCRONIZACIÓN Y ROLES
+Actualización preparada a partir del código subido por el usuario el 28/11/2026.
+
+CAMBIOS PRINCIPALES
+1. La API requiere sesión (JWT) para crear reportes y guarda creado_por e id_local.
+2. El historial /api/reports/mis devuelve exclusivamente reportes del usuario autenticado.
+3. /api/reports es listado de gestión exclusivo de Administrador/Gestor.
+4. Los reportes se guardan temporalmente en SQLite mientras se intenta enviarlos.
+5. Cuando el servidor confirma el guardado, se borran la fila SQLite y su fotografía local.
+6. Si se queda sin conexión, NetInfo intenta de nuevo al reconectar, al regresar a la app y al iniciar sesión.
+7. Los reintentos con el mismo id_local y propietario no crean duplicados.
+8. Mis reportes mezcla pendientes locales de esa cuenta con reportes confirmados en MongoDB.
+9. Las rutas /uploads y la URL cliente ahora resuelven desde la raíz del backend, no desde /api.
+10. La pantalla de validación presenta el nombre de la categoría en vez de su ObjectId y avisa cuando la fotografía no está disponible.
+11. El formulario requiere sesión; el modo invitado ya no crea reportes sin propietario.
+
+MIGRACIÓN Y SEGURIDAD DE DATOS
+- Las filas antiguas de SQLite no tenían usuario_id. Se conservan SIN dueño y no aparecen ni se envían automáticamente bajo ninguna cuenta. Esto evita asociar por accidente datos de una persona a otra.
+- La limpieza manual está disponible SOLO EN DESARROLLO al final de Mis reportes: «Limpiar registros locales antiguos».
+- La limpieza elimina filas sin propietario y filas antiguas marcadas sincronizadas, y sus fotos locales; NO borra pendientes vinculados a usuarios.
+- Verifique primero en MongoDB Atlas que los datos importantes ya existen en la nube.
+- Los reportes antiguos de MongoDB que carecen de creado_por siguen visibles para personal de gestión, pero no se asignan a usuarios retrospectivamente.
+- Esta actualización NO borra documentos de MongoDB Atlas.
+- NO borre la base SQLite o los datos de Expo Go si tiene reportes sin enviar que desea conservar.
+
+FOTOS ANTERIORES
+- MongoDB guarda imagen_url, pero las fotos del backend se guardan en eco-report-backend/uploads.
+- Si se creó el reporte en otra computadora y ese archivo no está en la carpeta uploads del servidor actual, no se puede reconstruir solo desde el documento de MongoDB.
+- Para recuperar fotos anteriores, copie la carpeta uploads desde la computadora donde se guardaron originalmente. Evite sobrescribir archivos con el mismo nombre.
+- Para producción, migrar las imágenes a almacenamiento persistente en la nube.
+
+INSTALACIÓN (desde C:\Users\Brand\Downloads\Eco-report)
+1. Hacer una copia de seguridad o commit local de su trabajo SIN incluir .env.
+2. Extraer el ZIP en la raíz Eco-report aceptando sobrescribir los archivos del proyecto.
+3. Mantener sus archivos .env existentes; están excluidos de este paquete.
+4. Revisar eco-report/.env y comprobar EXPO_PUBLIC_API_URL=http://IP_DE_TU_PC:3000/api
+5. Backend: cd eco-report-backend ; npm install ; npm run build ; npm run dev
+6. Cliente (otra terminal): cd eco-report ; npm install ; npx tsc --noEmit ; npx expo start --clear --go
+
+PRUEBA REAL NECESARIA (no ejecutada en este entorno, requiere su celular/Atlas)
+A. Iniciar sesión como Ciudadano A y crear un reporte con Wi-Fi. Debe aparecer en MongoDB, mostrar imagen y desaparecer de pendientes de SQLite.
+B. Cerrar sesión, entrar con Ciudadano B. NO debe ver reportes de Ciudadano A.
+C. Con Ciudadano B, apagar Wi-Fi/datos, crear un reporte y comprobar que permanece pendiente.
+D. Reactivar red con backend accesible; debe enviarse automáticamente y desaparecer de SQLite.
+E. Entrar como Gestor/Admin, validar/rechazar el reporte; debe mostrar nombre de categoría y fotografía (si existe en uploads).
+F. Intentar consultar /api/reports con token Ciudadano debe responder 403; sin token, 401.
+
+NOTA: "Internet" no significa que el backend de la PC sea accesible: también debe estar encendido y en la misma red, con puerto 3000 disponible. Se reintenta cuando se recupera la conectividad o vuelve a abrirse la app.
+
+PRUEBAS LOCALES EN LA PREPARACIÓN
+- Sintaxis TS/TSX y rutas relativas: 55 archivos revisados correctamente.
+- Comprobaciones de rutas, control de acceso, cola, migración y aislamiento: 12 verificaciones correctas.
+- No se ejecutó compilación completa con npm ni conexión real a MongoDB/Expo porque no hay dependencias de los proyectos ni credenciales en este entorno.

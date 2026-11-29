@@ -8,8 +8,13 @@ import SidebarDrawer from '../components/SidebarDrawer';
 import { C } from '../constants/eco-theme';
 import { initDatabase, obtenerTodosLosReportesLocales } from '../services/database';
 import { ReporteLocal } from '../types/db';
+import { useAuth } from '../context/AuthContext';
+import { obtenerMisReportesServidor, nombreCategoria, ReporteServidor } from '../services/reportService';
 
 export default function Inicio() {
+  const { usuario, estaAutenticado } = useAuth();
+  const usuarioId = estaAutenticado ? usuario?.id : undefined;
+  const [reportesNube, setReportesNube] = useState<ReporteServidor[]>([]);
   const [reportes, setReportes] = useState<ReporteLocal[]>([]);
   const [error, setError] = useState('');
   const [menuAbierto, setMenuAbierto] = useState(false);
@@ -19,16 +24,29 @@ export default function Inicio() {
     (async () => {
       try {
         await initDatabase();
-        const datos = await obtenerTodosLosReportesLocales();
+        if (!usuarioId) {
+          if (activo) { setReportes([]); setReportesNube([]); setError(''); }
+          return;
+        }
+        const datos = await obtenerTodosLosReportesLocales(usuarioId);
         if (activo) { setReportes(datos); setError(''); }
+        try {
+          const nube = await obtenerMisReportesServidor();
+          if (activo) setReportesNube(nube);
+        } catch {
+          if (activo) setReportesNube([]); // Sin conexión, conservamos pendientes.
+        }
       } catch {
         if (activo) setError('No se pudo cargar el almacenamiento local.');
       }
     })();
     return () => { activo = false; };
-  }, []));
+  }, [usuarioId]));
 
-  const pendientes = reportes.filter(r => r.estado_sincronizacion === 'pendiente').length;
+  const pendientes = reportes.length;
+  const irA = (ruta: '/nuevo-reporte' | '/mis-reportes') => {
+    router.push(estaAutenticado ? ruta : '/login-staff');
+  };
 
   return (
     <SafeAreaView style={styles.area} edges={['top']}>
@@ -57,14 +75,14 @@ export default function Inicio() {
           <Tarjeta>
             <Text style={styles.seccion}>Participación ciudadana</Text>
             <Text style={styles.descripcion}>Elige una opción para continuar.</Text>
-            <Boton texto="Nuevo reporte" onPress={() => router.push('/nuevo-reporte')} />
-            <Boton texto="Mis reportes" secundario onPress={() => router.push('/mis-reportes')} />
+            <Boton texto="Nuevo reporte" onPress={() => irA('/nuevo-reporte')} />
+            <Boton texto="Mis reportes" secundario onPress={() => irA('/mis-reportes')} />
           </Tarjeta>
 
           <View style={styles.resumen}>
             <Tarjeta style={styles.resumenItem}>
-              <Text style={styles.cifra}>{reportes.length}</Text>
-              <Text style={styles.resumenTexto}>Guardados</Text>
+              <Text style={styles.cifra}>{reportesNube.length}</Text>
+              <Text style={styles.resumenTexto}>En servidor</Text>
             </Tarjeta>
             <Tarjeta style={styles.resumenItem}>
               <Text style={styles.cifra}>{pendientes}</Text>
@@ -72,12 +90,12 @@ export default function Inicio() {
             </Tarjeta>
           </View>
 
-          {reportes.length > 0 && (
+          {(reportes.length > 0 || reportesNube.length > 0) && (
             <Tarjeta>
               <Text style={styles.seccion}>Último reporte</Text>
-              <Text style={styles.ultimoTitulo}>{reportes[0].tipo_dano_nombre}</Text>
+              <Text style={styles.ultimoTitulo}>{reportes.length > 0 ? reportes[0].tipo_dano_nombre : nombreCategoria(reportesNube[0])}</Text>
               <View style={{ marginTop: 12 }}>
-                <Estado sincronizado={reportes[0].estado_sincronizacion === 'sincronizado'} />
+                <Estado sincronizado={reportes.length === 0} />
               </View>
             </Tarjeta>
           )}

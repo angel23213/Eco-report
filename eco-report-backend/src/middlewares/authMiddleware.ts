@@ -4,7 +4,7 @@ import User from '../models/User';
 
 export interface JwtPayloadCustom {
   id: string;
-  rol: 'Administrador' | 'Gestor';
+  rol: 'Administrador' | 'Gestor' | 'Ciudadano';
 }
 
 export interface AuthRequest extends Request {
@@ -12,7 +12,7 @@ export interface AuthRequest extends Request {
     id: string;
     nombre: string;
     correo: string;
-    rol: 'Administrador' | 'Gestor';
+    rol: 'Administrador' | 'Gestor' | 'Ciudadano';
   };
 }
 

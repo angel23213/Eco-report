@@ -11,11 +11,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { API_BASE_URL } from '../config/api';
 import { C } from '../constants/eco-theme';
 import { Spacing } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { authFetch } from '../services/authService';
+import { urlFotoServidor } from '../services/reportService';
 
 type EstadoValidacion = 'pendiente' | 'validado' | 'rechazado';
 
@@ -57,26 +57,16 @@ function normalizarEstado(rep: ReporteItem): EstadoValidacion {
 function obtenerCategoria(rep: ReporteItem): string {
   const fuente = rep.tipo_dano ?? rep.categoria;
   if (!fuente) return 'General';
-  if (typeof fuente === 'string') return fuente;
+  if (typeof fuente === 'string') {
+    return /^[a-f\d]{24}$/i.test(fuente) ? 'Categoría no disponible' : fuente;
+  }
   return fuente.nombre || 'General';
 }
 
 function resolverUrlImagen(rep: ReporteItem): string | null {
   const candidata = rep.imagen_url || rep.foto_url || rep.imagen || rep.fotoUri;
-  if (!candidata || typeof candidata !== 'string') return null;
-  const limpia = candidata.trim();
-  if (!limpia) return null;
-  if (
-    limpia.startsWith('http://') ||
-    limpia.startsWith('https://') ||
-    limpia.startsWith('file://') ||
-    limpia.startsWith('content://')
-  ) {
-    return limpia;
-  }
-  const base = API_BASE_URL.replace(/\/+$/, '');
-  const path = limpia.startsWith('/') ? limpia : `/${limpia}`;
-  return `${base}${path}`;
+  if (!candidata) return null;
+  return urlFotoServidor(candidata);
 }
 
 function formatearUbicacion(ub: ReporteItem['ubicacion']): string | null {
@@ -100,6 +90,7 @@ export default function ValidarReportesScreen() {
   const [reportes, setReportes] = useState<ReporteItem[]>([]);
   const [filtroEstado, setFiltroEstado] = useState<EstadoValidacion>('pendiente');
   const [reporteEnRevision, setReporteEnRevision] = useState<ReporteItem | null>(null);
+  const [imagenNoDisponible, setImagenNoDisponible] = useState(false);
 
   const [cargando, setCargando] = useState(true);
   const [refrescando, setRefrescando] = useState(false);
@@ -319,6 +310,7 @@ export default function ValidarReportesScreen() {
                   <Pressable
                     onPress={() => {
                       setErrorMsg(null);
+                      setImagenNoDisponible(false);
                       setReporteEnRevision(rep);
                     }}
                     style={({ pressed }) => [
@@ -401,15 +393,16 @@ export default function ValidarReportesScreen() {
 
                   <View style={styles.fieldBlock}>
                     <Text style={styles.fieldLabel}>Evidencia fotográfica</Text>
-                    {revisionImgUrl ? (
+                    {revisionImgUrl && !imagenNoDisponible ? (
                       <Image
                         source={{ uri: revisionImgUrl }}
                         style={styles.detailImage}
                         resizeMode="cover"
+                        onError={() => setImagenNoDisponible(true)}
                       />
                     ) : (
                       <Text style={styles.mutedText}>
-                        Este reporte no tiene imagen adjunta.
+                        La fotografía no está disponible en este servidor.
                       </Text>
                     )}
                   </View>

@@ -55,7 +55,7 @@ export default function SidebarDrawer({ visible, onClose }: SidebarDrawerProps) 
                 <Text style={styles.userRole}>{rol}</Text>
               </View>
             ) : (
-              <Text style={styles.guestText}>Modo ciudadano abierto</Text>
+              <Text style={styles.guestText}>Modo invitado: inicia sesión para crear reportes</Text>
             )}
           </View>
 

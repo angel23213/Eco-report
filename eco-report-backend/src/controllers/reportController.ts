@@ -1,108 +1,170 @@
-import { Request, Response } from 'express';
+import fs from 'node:fs/promises';
+import { Response } from 'express';
+import { Types } from 'mongoose';
 import Report from '../models/Report';
+import Category from '../models/Category';
+import { AuthRequest } from '../middlewares/authMiddleware';
 
-export const createReport = async (req: Request, res: Response): Promise<void> => {
+function esPersonal(rol: string): boolean {
+  return rol === 'Administrador' || rol === 'Gestor';
+}
+
+async function eliminarArchivoAdjunto(req: AuthRequest): Promise<void> {
+  if (req.file?.path) await fs.unlink(req.file.path).catch(() => {});
+}
+
+function errorServidor(res: Response, contexto: string, error: unknown): void {
+  console.error(contexto, error);
+  res.status(500).json({ success: false, message: 'Error interno del servidor' });
+}
+
+export const createReport = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { tipo_dano, descripcion, latitud, longitud } = req.body;
+    if (!req.usuario) {
+      await eliminarArchivoAdjunto(req);
+      res.status(401).json({ success: false, message: 'Inicia sesión para registrar reportes' });
+      return;
+    }
+
+    const { tipo_dano, descripcion, latitud, longitud, fecha_creacion, id_local } = req.body;
+    const propietarioId = req.usuario.id;
+    const idLocal = typeof id_local === 'string' && id_local.trim() ? id_local.trim() : undefined;
+
+    // Comprobar antes de validar la imagen: un reintento puede haber enviado el archivo otra vez.
+    if (idLocal) {
+      const existente = await Report.findOne({ creado_por: propietarioId, id_local: idLocal });
+      if (existente) {
+        await eliminarArchivoAdjunto(req);
+        res.status(200).json({ success: true, message: 'Reporte ya recibido', data: existente });
+        return;
+      }
+    }
 
     if (!req.file) {
-      res.status(400).json({ success: false, message: 'Es obligatorio adjuntar una fotografía como evidencia' });
+      res.status(400).json({ success: false, message: 'Es obligatorio adjuntar una fotografía' });
+      return;
+    }
+    if (!Types.ObjectId.isValid(String(tipo_dano ?? ''))) {
+      await eliminarArchivoAdjunto(req);
+      res.status(400).json({ success: false, message: 'La categoría no tiene un identificador válido' });
+      return;
+    }
+    const categoria = await Category.exists({ _id: tipo_dano });
+    if (!categoria) {
+      await eliminarArchivoAdjunto(req);
+      res.status(400).json({ success: false, message: 'La categoría no existe en el servidor' });
+      return;
+    }
+    const lat = Number(latitud);
+    const lng = Number(longitud);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      await eliminarArchivoAdjunto(req);
+      res.status(400).json({ success: false, message: 'Coordenadas GPS inválidas' });
+      return;
+    }
+    const fecha = fecha_creacion ? new Date(String(fecha_creacion)) : new Date();
+    if (Number.isNaN(fecha.getTime())) {
+      await eliminarArchivoAdjunto(req);
+      res.status(400).json({ success: false, message: 'Fecha de creación inválida' });
       return;
     }
 
-    if (!tipo_dano || !latitud || !longitud) {
-      res.status(400).json({ success: false, message: 'Faltan campos requeridos (tipo_dano, latitud, longitud)' });
-      return;
-    }
-
-    const newReport = new Report({
+    const reporte = new Report({
+      creado_por: propietarioId,
+      id_local: idLocal,
       tipo_dano,
-      descripcion,
+      descripcion: String(descripcion ?? '').trim(),
       imagen_url: `/uploads/${req.file.filename}`,
-      ubicacion: {
-        type: 'Point',
-        coordinates: [parseFloat(longitud), parseFloat(latitud)]
+      ubicacion: { type: 'Point', coordinates: [lng, lat] },
+      fecha_creacion: fecha,
+      estado_sincronizacion: 'sincronizado',
+    });
+    await reporte.save();
+    res.status(201).json({ success: true, message: 'Reporte registrado', data: reporte });
+  } catch (error) {
+    // Si dos reintentos simultáneos compiten, el índice único determina el ganador.
+    if ((error as { code?: number })?.code === 11000 && req.usuario?.id && req.body.id_local) {
+      const existente = await Report.findOne({
+        creado_por: req.usuario.id,
+        id_local: String(req.body.id_local),
+      }).catch(() => null);
+      if (existente) {
+        await eliminarArchivoAdjunto(req);
+        res.status(200).json({ success: true, message: 'Reporte ya recibido', data: existente });
+        return;
       }
-    });
-
-    await newReport.save();
-
-    res.status(201).json({ success: true, message: 'Reporte registrado exitosamente', data: newReport });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Error al guardar el reporte', error });
+    }
+    await eliminarArchivoAdjunto(req);
+    errorServidor(res, 'Error al registrar reporte:', error);
   }
 };
 
-export const syncReports = async (req: Request, res: Response): Promise<void> => {
+// El historial del usuario autenticado nunca devuelve reportes de otros usuarios.
+export const getMyReports = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const reportsPayload = req.body.reportes;
+    const reports = await Report.find({ creado_por: req.usuario!.id })
+      .populate('tipo_dano', 'nombre')
+      .sort({ fecha_creacion: -1 });
+    res.json({ success: true, data: reports });
+  } catch (error) {
+    errorServidor(res, 'Error al consultar historial propio:', error);
+  }
+};
 
-    if (!Array.isArray(reportsPayload) || reportsPayload.length === 0) {
-      res.status(400).json({ success: false, message: 'No se enviaron reportes para sincronizar' });
+export const getReports = async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const reports = await Report.find()
+      .populate('tipo_dano', 'nombre')
+      .sort({ fecha_creacion: -1 });
+    res.json({ success: true, data: reports });
+  } catch (error) {
+    errorServidor(res, 'Error al consultar reportes de gestión:', error);
+  }
+};
+
+export const getReportById = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const id = String(req.params.id || '');
+    if (!Types.ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: 'Identificador incorrecto' });
       return;
     }
-
-    const insertedReports = [];
-
-    for (const item of reportsPayload) {
-      const syncedReport = new Report({
-        tipo_dano: item.tipo_dano,
-        descripcion: item.descripcion,
-        imagen_url: item.imagen_url || '/uploads/default.jpg',
-        ubicacion: {
-          type: 'Point',
-          coordinates: [parseFloat(item.longitud), parseFloat(item.latitud)]
-        },
-        fecha_creacion: item.fecha_hora ? new Date(item.fecha_hora) : new Date(),
-        estado_sincronizacion: 'sincronizado'
-      });
-
-      await syncedReport.save();
-      insertedReports.push({ id_local: item.id, id_remoto: syncedReport._id });
-    }
-
-    res.status(200).json({
-      success: true,
-      message: `${insertedReports.length} reportes sincronizados correctamente`,
-      sincronizados: insertedReports
-    });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Error al sincronizar paquete de reportes', error });
-  }
-};
-
-export const getReports = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const reports = await Report.find().populate('tipo_dano', 'nombre').sort({ fecha_creacion: -1 });
-    res.status(200).json({ success: true, data: reports });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Error al obtener reportes', error });
-  }
-};
-
-export const validateReport = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { id } = req.params;
-    const { estado_validacion } = req.body;
-
-    if (!['validado', 'rechazado', 'pendiente'].includes(estado_validacion)) {
-      res.status(400).json({ success: false, message: 'Estado de validación no válido' });
-      return;
-    }
-
-    const updatedReport = await Report.findByIdAndUpdate(
-      id,
-      { estado_validacion },
-      { new: true }
-    );
-
-    if (!updatedReport) {
+    const report = await Report.findById(id).populate('tipo_dano', 'nombre');
+    if (!report) {
       res.status(404).json({ success: false, message: 'Reporte no encontrado' });
       return;
     }
-
-    res.status(200).json({ success: true, message: `Reporte actualizado a ${estado_validacion}`, data: updatedReport });
+    const esPropio = report.creado_por?.toString() === req.usuario!.id;
+    if (!esPropio && !esPersonal(req.usuario!.rol)) {
+      res.status(403).json({ success: false, message: 'No tienes permiso para consultar este reporte' });
+      return;
+    }
+    res.json({ success: true, data: report });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Error al actualizar reporte', error });
+    errorServidor(res, 'Error al consultar reporte:', error);
+  }
+};
+
+export const validateReport = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const id = String(req.params.id || '');
+    if (!Types.ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: 'Identificador incorrecto' });
+      return;
+    }
+    const { estado_validacion } = req.body;
+    if (!['validado', 'rechazado', 'pendiente'].includes(estado_validacion)) {
+      res.status(400).json({ success: false, message: 'Estado de validación inválido' });
+      return;
+    }
+    const report = await Report.findByIdAndUpdate(id, { estado_validacion }, { new: true })
+      .populate('tipo_dano', 'nombre');
+    if (!report) {
+      res.status(404).json({ success: false, message: 'Reporte no encontrado' });
+      return;
+    }
+    res.json({ success: true, message: `Reporte actualizado a ${estado_validacion}`, data: report });
+  } catch (error) {
+    errorServidor(res, 'Error al validar reporte:', error);
   }
 };
